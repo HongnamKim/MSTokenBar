@@ -148,13 +148,13 @@ func testBuiltOnlyToggleShowsOnlyOnTheHangarGrid() async throws {
     try await waitForText("Oldest", in: root)
     let grid = try searchFieldWidth(in: root)
 
-    navigation.showingCollectionLog = true
-    try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
+    // Every step changes the width, so each wait is a real sync with the new screen.
     navigation.openPreorderPick()
-    try await waitForText("Pick a Mobile Suit", in: root)        // the pick's prompt (`preorderPickPrompt`)
     try await waitForSearchFieldWidth(grid + 32, in: root)       // pre-order pick: hidden
     navigation.openRepresentativeDex()
     try await waitForSearchFieldWidth(grid, in: root)            // second-pet pick: shown
+    navigation.showingCollectionLog = true
+    try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
 }
 
 func testPressingBuiltOnlyTogglesTheFilter() async throws {
@@ -197,7 +197,7 @@ Helpers, next to `seriesClearButton`:
 
 - `searchFieldWidth(in:) throws -> CGFloat`: the width of the first `NSTextField` among `descendants(root)` (the search field is the only AppKit text field on the screen).
 - `waitForSearchFieldWidth(_ expected: CGFloat, in:) async throws`: polls every 50 ms for 5 s until the width is within 0.5 of `expected`, else `XCTFail` naming both widths.
-- `builtOnlyToggle(in:) throws -> Word`: a `Word` with no candidates whose `box` is the toggle's centre, normalized and y-up. The centre is on the midline of the sort menu (the first `NSPopUpButton`) and 50 pt left of its leading edge: 4 spacing + 28 전용기만 + 4 spacing + half of its own 28. It throws when `hitTest` at that point lands in an `NSTextField` or `NSText`: without the toggle the search field is there, and a synthetic mouse-down on a text field can block in its tracking loop.
+- `builtOnlyToggle(in:) throws -> Word?`: a `Word` with no candidates whose `box` is the toggle's centre, normalized and y-up. The centre is on the midline of the sort menu (the first `NSPopUpButton`) and 50 pt left of its leading edge: 4 spacing + 28 전용기만 + 4 spacing + half of its own 28. It is nil when `hitTest` at that point lands in an `NSTextField` or `NSText` (the tests unwrap it with a message): without the toggle the search field is there, and a synthetic mouse-down on a text field can block in its tracking loop.
 
 - [ ] **Step 3: Run them to see them fail**
 

@@ -559,13 +559,13 @@ final class DexBackNavigationTests: XCTestCase {
         try await waitForText("Oldest", in: root)
         let grid = try searchFieldWidth(in: root)
 
-        navigation.showingCollectionLog = true
-        try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
+        // Every step changes the width, so each wait is a real sync with the new screen.
         navigation.openPreorderPick()
-        try await waitForText("Pick a Mobile Suit", in: root)        // the pick's prompt (`preorderPickPrompt`)
         try await waitForSearchFieldWidth(grid + 32, in: root)       // pre-order pick: hidden
         navigation.openRepresentativeDex()
         try await waitForSearchFieldWidth(grid, in: root)            // second-pet pick: shown
+        navigation.showingCollectionLog = true
+        try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
     }
 
     func testPressingBuiltOnlyTogglesTheFilter() async throws {
