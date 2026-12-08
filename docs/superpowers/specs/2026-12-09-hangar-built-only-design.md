@@ -57,6 +57,9 @@
   선택이 아닐 때만 그린다. 대표 기체 선택(`pickingDisplayPet`)에서는 보인다 — 모은 기체만 고를 수
   있는 화면이라 오히려 쓸모가 있다. **[작성자 판단]** 아이콘은 `checkmark.circle` /
   `checkmark.circle.fill`, 켜지면 강조색.
+- **검색줄 간격.** **[작성자 판단, 구현 중 추가]** 검색줄 `HStack` 간격을 6에서 4로 줄인다. 6이면 토글이
+  들어간 만큼 검색 필드가 좁아져 영어 안내문("Search name or model number…")의 말줄임표 끝이 잘린다.
+  제작 기록 화면의 검색줄 간격도 같이 2씩 줄어든다.
 - **문구.** `filterBuiltOnly` = "모은 기체만" / "Built only" / "作った機体のみ". 툴팁과 접근성 라벨에 쓴다.
 - **초기화.** `CollectionView.resetFilters()`가 `hangarBuiltOnly`도 false로 돌린다.
 - **빈 결과.** 토글을 켠 채 하나도 만들지 않은 작품을 고르면 기존 "검색 결과가 없어요 / 필터 초기화"

@@ -1077,6 +1077,7 @@ struct CollectionView: View {
         selectedSeries = nil
         dexSort = .numberAsc
         logSort = .recentFirst
+        navigation.hangarBuiltOnly = false
     }
 
     var body: some View {
@@ -1140,6 +1141,7 @@ struct CollectionView: View {
                         searchText: searchText,
                         shinyOnly: shinyOnly,
                         sortOption: dexSort,
+                        builtOnly: nav.hangarBuiltOnly,
                         selectedRarity: $selectedRarity,
                         selectedSeries: $selectedSeries,
                         returnAnchor: dexReturnAnchor,
@@ -1181,7 +1183,9 @@ struct CollectionView: View {
     }
 
     private var filterToolbar: some View {
-        HStack(spacing: 6) {
+        // 4, not 6: with three controls beside it the search field has no room to spare — at 6 the English
+        // placeholder's ellipsis was clipped.
+        HStack(spacing: 4) {
             HStack(spacing: 4) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
@@ -1209,6 +1213,33 @@ struct CollectionView: View {
                 RoundedRectangle(cornerRadius: 6)
                     .strokeBorder(Color.secondary.opacity(0.2), lineWidth: 0.5)
             )
+
+            // 「모은 기체만」 is the grid's alone: the build log lists built machines only, and the pre-order
+            // pick needs the whole catalog.
+            if !navigation.showingCollectionLog && !navigation.pickingPreorder {
+                let builtOnly = navigation.hangarBuiltOnly
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        navigation.hangarBuiltOnly.toggle()
+                    }
+                } label: {
+                    Image(systemName: builtOnly ? "checkmark.circle.fill" : "checkmark.circle")
+                        .font(.system(size: 13, weight: builtOnly ? .bold : .regular))
+                        .foregroundStyle(builtOnly ? Color.accentColor : Color.secondary)
+                        .frame(width: 16, height: 16)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(builtOnly ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 6)
+                                .strokeBorder(builtOnly ? Color.accentColor.opacity(0.5) : Color.secondary.opacity(0.2), lineWidth: 0.5)
+                        )
+                }
+                .buttonStyle(.plain)
+                .help(store.l.filterBuiltOnly)
+                .accessibilityLabel(store.l.filterBuiltOnly)
+            }
 
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
@@ -1518,6 +1549,8 @@ private struct DexGridView: View {
     let searchText: String
     let shinyOnly: Bool
     let sortOption: CompanionStore.DexSortOption
+    /// 「모은 기체만」: the silhouettes of machines not built yet are left out. The pre-order pick ignores it.
+    let builtOnly: Bool
     @Binding var selectedRarity: Rarity?
     @Binding var selectedSeries: String?
     /// Opens the series list. The argument is a machine on the current page (`hangarDetailCollectionID`),
@@ -1547,7 +1580,7 @@ private struct DexGridView: View {
     /// `returnAnchor` = the detail page that was just closed. The grid opens on its machine's page,
     /// set here rather than in `onAppear`, which would flash page 1 for a frame first.
     init(store: CompanionStore, searchText: String, shinyOnly: Bool,
-         sortOption: CompanionStore.DexSortOption, selectedRarity: Binding<Rarity?>,
+         sortOption: CompanionStore.DexSortOption, builtOnly: Bool, selectedRarity: Binding<Rarity?>,
          selectedSeries: Binding<String?>,
          returnAnchor: String?,
          onOpenSeriesList: @escaping (String?) -> Void,
@@ -1559,6 +1592,7 @@ private struct DexGridView: View {
         self.searchText = searchText
         self.shinyOnly = shinyOnly
         self.sortOption = sortOption
+        self.builtOnly = builtOnly
         _selectedRarity = selectedRarity
         _selectedSeries = selectedSeries
         self.onOpenSeriesList = onOpenSeriesList
@@ -1583,7 +1617,7 @@ private struct DexGridView: View {
                 variantOnly: shinyOnly,
                 series: selectedSeries,
                 sort: sortOption,
-                includeUnbuilt: true
+                includeUnbuilt: !builtOnly
             )
         let visible = HangarEntry.grouped(filtered, catalog: store.catalog)
         let anchorMachine = returnAnchor.flatMap(Int.init).flatMap { store.catalog.machine(speciesID: $0) }
@@ -1614,6 +1648,7 @@ private struct DexGridView: View {
         .onChange(of: searchText) { page = 0; selectedID = nil }
         .onChange(of: shinyOnly) { page = 0; selectedID = nil }
         .onChange(of: sortOption) { page = 0; selectedID = nil }
+        .onChange(of: builtOnly) { page = 0; selectedID = nil }
         .onChange(of: selectedRarity) { page = 0; selectedID = nil }
         .onChange(of: selectedSeries) { page = 0; selectedID = nil }
         .task { await store.backfillMissingDexNames() }

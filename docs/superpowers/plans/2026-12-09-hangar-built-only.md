@@ -139,7 +139,7 @@ func testPreorderPickListsTheWholeCatalogWhileBuiltOnlyIsOn() async throws {
     XCTAssertFalse(try isRendered("Mon20", in: root))
 }
 
-/// The toggle is an icon: it is told apart by the room it takes from the search field (28 + 6 spacing).
+/// The toggle is an icon: it is told apart by the room it takes from the search field (28 + 4 spacing).
 func testBuiltOnlyToggleShowsOnlyOnTheHangarGrid() async throws {
     let store = try makeStore()
     let navigation = PopoverNavigation()
@@ -149,10 +149,10 @@ func testBuiltOnlyToggleShowsOnlyOnTheHangarGrid() async throws {
     let grid = try searchFieldWidth(in: root)
 
     navigation.showingCollectionLog = true
-    try await waitForSearchFieldWidth(grid + 34, in: root)       // build log: hidden
+    try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
     navigation.openPreorderPick()
     try await waitForText("Pick a Mobile Suit", in: root)        // the pick's prompt (`preorderPickPrompt`)
-    try await waitForSearchFieldWidth(grid + 34, in: root)       // pre-order pick: hidden
+    try await waitForSearchFieldWidth(grid + 32, in: root)       // pre-order pick: hidden
     navigation.openRepresentativeDex()
     try await waitForSearchFieldWidth(grid, in: root)            // second-pet pick: shown
 }
@@ -197,12 +197,12 @@ Helpers, next to `seriesClearButton`:
 
 - `searchFieldWidth(in:) throws -> CGFloat`: the width of the first `NSTextField` among `descendants(root)` (the search field is the only AppKit text field on the screen).
 - `waitForSearchFieldWidth(_ expected: CGFloat, in:) async throws`: polls every 50 ms for 5 s until the width is within 0.5 of `expected`, else `XCTFail` naming both widths.
-- `builtOnlyToggle(in:) throws -> Word`: a `Word` with no candidates whose `box` is the toggle's centre, normalized and y-up. The centre is on the midline of the sort menu (the first `NSPopUpButton`) and 54 pt left of its leading edge: 6 spacing + 28 전용기만 + 6 spacing + half of its own 28. It throws when `hitTest` at that point lands in an `NSTextField` or `NSText`: without the toggle the search field is there, and a synthetic mouse-down on a text field can block in its tracking loop.
+- `builtOnlyToggle(in:) throws -> Word`: a `Word` with no candidates whose `box` is the toggle's centre, normalized and y-up. The centre is on the midline of the sort menu (the first `NSPopUpButton`) and 50 pt left of its leading edge: 4 spacing + 28 전용기만 + 4 spacing + half of its own 28. It throws when `hitTest` at that point lands in an `NSTextField` or `NSText`: without the toggle the search field is there, and a synthetic mouse-down on a text field can block in its tracking loop.
 
 - [ ] **Step 3: Run them to see them fail**
 
 Run: `swift test --filter DexBackNavigationTests 2>&1 | tail -40`
-Expected: four of the new tests fail (`Oldest` never joins `Mon20`, width never `+34`, no toggle at its spot, the "no results" screen never shows). `testPreorderPickListsTheWholeCatalogWhileBuiltOnlyIsOn` passes already: it guards the pick, and Step 7 proves it can fail. Every existing test in the class passes. If `searchFieldWidth` finds no `NSTextField`, stop and report it: the helper's premise is wrong.
+Expected: four of the new tests fail (`Oldest` never joins `Mon20`, width never `+32`, no toggle at its spot, the "no results" screen never shows). `testPreorderPickListsTheWholeCatalogWhileBuiltOnlyIsOn` passes already: it guards the pick, and Step 7 proves it can fail. Every existing test in the class passes. If `searchFieldWidth` finds no `NSTextField`, stop and report it: the helper's premise is wrong.
 
 - [ ] **Step 4: Wire the grid**
 
@@ -210,12 +210,12 @@ Expected: four of the new tests fail (`Oldest` never joins `Mon20`, width never 
 
 - [ ] **Step 5: Draw the toggle and reset it**
 
-In `filterToolbar`, before the 전용기만 button and only while `!navigation.showingCollectionLog && !navigation.pickingPreorder`: a `.plain` button that flips `navigation.hangarBuiltOnly` inside the same `withAnimation(.easeInOut(duration: 0.15))`. It copies the 전용기만 button's metrics (13 pt symbol in a 16×16 frame, 6/4 padding, 6 pt corner, 0.5 pt border). Symbol `checkmark.circle` off, `checkmark.circle.fill` on; on-state colours are the sort menu's active ones (`Color.accentColor`, fill `0.12`, border `0.5`). `.help` and `.accessibilityLabel` are `store.l.filterBuiltOnly`. `resetFilters()` also sets `navigation.hangarBuiltOnly = false`.
+In `filterToolbar`, before the 전용기만 button and only while `!navigation.showingCollectionLog && !navigation.pickingPreorder`: a `.plain` button that flips `navigation.hangarBuiltOnly` inside the same `withAnimation(.easeInOut(duration: 0.15))`. It copies the 전용기만 button's metrics (13 pt symbol in a 16×16 frame, 6/4 padding, 6 pt corner, 0.5 pt border). Symbol `checkmark.circle` off, `checkmark.circle.fill` on; on-state colours are the sort menu's active ones (`Color.accentColor`, fill `0.12`, border `0.5`). `.help` and `.accessibilityLabel` are `store.l.filterBuiltOnly`. `resetFilters()` also sets `navigation.hangarBuiltOnly = false`. The toolbar's `HStack` spacing goes from 6 to 4 (decided during execution): at 6 the narrower search field clipped the English placeholder's ellipsis.
 
 - [ ] **Step 6: Run the tests**
 
 Run: `swift test --filter DexBackNavigationTests 2>&1 | tail -40`
-Expected: all pass. For the click test, save a render (`PTB_SNAPSHOT_SCREENSHOT_DIR=<scratch dir>`, `saveSeriesRender`) once and confirm the 54 pt offset lands on the toggle; keep the render for the PR.
+Expected: all pass. For the click test, save a render (`PTB_SNAPSHOT_SCREENSHOT_DIR=<scratch dir>`, `saveSeriesRender`) once and confirm the 50 pt offset lands on the toggle; keep the render for the PR.
 
 - [ ] **Step 7: Inject each defect once, see the test fail, restore**
 

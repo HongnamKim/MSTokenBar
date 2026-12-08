@@ -39,8 +39,9 @@ final class DexBackNavigationTests: XCTestCase {
 
     private func hg(_ machineID: Int) -> Int { GunplaID.encode(machineID: machineID, grade: .hg) }
 
-    /// 20 machines = 2 grid pages: machines 1…16, then 17…20.
-    private func makeStore() throws -> CompanionStore {
+    /// 20 machines = 2 grid pages: machines 1…16, then 17…20. `built` are the ones in the save; the rest
+    /// of the catalog shows as silhouettes.
+    private func makeStore(built: [Int] = Array(1...20)) throws -> CompanionStore {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("dex-back-\(UUID()).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }
         // A word avoids the ambiguous digit in Mon1, which Vision reads as Mont/Monl. It is also what
@@ -49,7 +50,7 @@ final class DexBackNavigationTests: XCTestCase {
         let names = Dictionary(uniqueKeysWithValues: (1...20).map { ($0, $0 == 1 ? "Oldest" : "Mon\($0)") })
         var state = CompanionState()
         state.language = .en
-        state.dex = (1...20).map { id in
+        state.dex = built.map { id in
             DexEntry(id: "entry-\(id)", baseID: hg(id), finalID: hg(id), chainOrder: [hg(id)], rarity: .common,
                      caughtAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(id)),
                      names: [hg(id): ["en": names[id]!]])
@@ -280,13 +281,14 @@ final class DexBackNavigationTests: XCTestCase {
                       "synthetic clicks are not delivered reliably on the GitHub macOS runner")
     }
 
-    /// Maple is in Meadow and Willow in Harbor; Vacant is a series without machines.
-    private func makeSeriesStore() throws -> CompanionStore {
+    /// Maple is in Meadow and Willow in Harbor; Vacant is a series without machines. `built` are the
+    /// machines in the save.
+    private func makeSeriesStore(built: [Int] = [1, 2]) throws -> CompanionStore {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("dex-series-\(UUID()).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }
         var state = CompanionState()
         state.language = .en
-        state.dex = [1, 2].map { id in
+        state.dex = built.map { id in
             DexEntry(baseID: hg(id), finalID: hg(id), chainOrder: [hg(id)], rarity: .common, caughtAt: Date())
         }
         try JSONEncoder().encode(state).write(to: file)
@@ -315,6 +317,45 @@ final class DexBackNavigationTests: XCTestCase {
             let frame = button.convert(button.bounds, to: root)
             return !(button is NSPopUpButton) && frame.minY <= y && y <= frame.maxY
         }
+    }
+
+    /// The search field is the screen's only AppKit text field. The filter buttons beside it are icons, so
+    /// the room they take from it is how a test tells whether one is drawn.
+    private func searchFieldWidth(in root: NSView) throws -> CGFloat {
+        root.layoutSubtreeIfNeeded()
+        return try XCTUnwrap(descendants(root).compactMap { $0 as? NSTextField }.first, "no search field").frame.width
+    }
+
+    private func waitForSearchFieldWidth(_ expected: CGFloat, in root: NSView,
+                                         file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        var width = try searchFieldWidth(in: root)
+        while abs(width - expected) > 0.5 {
+            guard ContinuousClock.now < deadline else {
+                return XCTFail("the search field is \(width) wide, expected \(expected)", file: file, line: line)
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            width = try searchFieldWidth(in: root)
+        }
+    }
+
+    /// The 「모은 기체만」 toggle. It is an icon, so Vision has no text to find. Its centre is on the midline of
+    /// the sort menu (a pop-up button), 50pt left of it: 4 spacing + 28 전용기만 + 4 spacing + half of its own 28.
+    /// nil when the search field is at that spot instead: a synthetic mouse-down on a text field can block
+    /// in its tracking loop, so a missing toggle is reported, not pressed.
+    private func builtOnlyToggle(in root: NSView) throws -> Word? {
+        root.layoutSubtreeIfNeeded()
+        let sort = try XCTUnwrap(descendants(root).compactMap { $0 as? NSPopUpButton }.first, "no sort menu")
+        let frame = sort.convert(sort.bounds, to: root)
+        let point = NSPoint(x: frame.minX - 50, y: frame.midY)
+        var view = root.hitTest(root.convert(point, to: root.superview))
+        while let current = view {
+            if current is NSTextField || current is NSText { return nil }
+            view = current.superview
+        }
+        let y = point.y / root.bounds.height
+        return Word(candidates: [], box: CGRect(x: point.x / root.bounds.width, y: root.isFlipped ? 1 - y : y,
+                                                width: 0, height: 0), readings: [])
     }
 
     func testSeriesListRowFiltersTheGridAndAllClearsIt() async throws {
@@ -469,6 +510,97 @@ final class DexBackNavigationTests: XCTestCase {
         navigation.showingCollectionLog = false
 
         try await waitForText("Oldest", in: root)
+    }
+
+    // MARK: Hangar grid — 「모은 기체만」
+
+    /// Built 1 and 20 of 20: silhouettes 2…16 fill page 1, so machine 20 is on page 2.
+    func testBuiltOnlyGathersBuiltMachinesAndStartsOnTheFirstPage() async throws {
+        let store = try makeStore(built: [1, 20])
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        let root = host(store, navigation)
+        try await waitForText("Oldest", in: root)
+        XCTAssertFalse(try isRendered("Mon20", in: root))
+        try saveSeriesRender(root, phase: "built-only-off")
+
+        // Page 2, the way Back from machine 20's detail page lands there.
+        navigation.dexDetailCollectionID = try XCTUnwrap(store.dexSpecies.first { $0.id == hg(20) }).collectionID
+        try await press(store.l.back, in: root)
+        try await waitForText("Mon20", in: root)
+
+        navigation.hangarBuiltOnly = true
+        try await waitForText("Oldest", in: root)
+        XCTAssertTrue(try isRendered("Mon20", in: root), "both built machines share the only page")
+        try saveSeriesRender(root, phase: "built-only-on")
+
+        navigation.hangarBuiltOnly = false
+        try await waitUntilGone("Mon20", in: root)   // page 1 again, like any other filter change
+        XCTAssertTrue(try isRendered("Oldest", in: root))
+    }
+
+    /// The pick names every machine, so an unbuilt one (Mon16) reads; machine 20 stays on page 2.
+    func testPreorderPickListsTheWholeCatalogWhileBuiltOnlyIsOn() async throws {
+        let store = try makeStore(built: [1, 20])
+        let navigation = PopoverNavigation()
+        navigation.hangarBuiltOnly = true
+        navigation.openPreorderPick()
+        let root = host(store, navigation)
+        try await waitForText("Mon16", in: root)
+        XCTAssertFalse(try isRendered("Mon20", in: root))
+    }
+
+    /// The toggle is an icon: it is told apart by the room it takes from the search field (28 + 4 spacing).
+    func testBuiltOnlyToggleShowsOnlyOnTheHangarGrid() async throws {
+        let store = try makeStore()
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        let root = host(store, navigation)
+        try await waitForText("Oldest", in: root)
+        let grid = try searchFieldWidth(in: root)
+
+        navigation.showingCollectionLog = true
+        try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
+        navigation.openPreorderPick()
+        try await waitForText("Pick a Mobile Suit", in: root)        // the pick's prompt (`preorderPickPrompt`)
+        try await waitForSearchFieldWidth(grid + 32, in: root)       // pre-order pick: hidden
+        navigation.openRepresentativeDex()
+        try await waitForSearchFieldWidth(grid, in: root)            // second-pet pick: shown
+    }
+
+    func testPressingBuiltOnlyTogglesTheFilter() async throws {
+        try skipSyntheticClicksOnGitHub()
+        let store = try makeStore(built: [1, 20])
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        let root = host(store, navigation)
+        try await waitForText("Oldest", in: root)
+
+        try press(try XCTUnwrap(try builtOnlyToggle(in: root), "no toggle left of 전용기만"), in: root)
+        try await waitForText("Mon20", in: root)
+        XCTAssertTrue(navigation.hangarBuiltOnly)
+
+        try press(try XCTUnwrap(try builtOnlyToggle(in: root), "no toggle left of 전용기만"), in: root)
+        try await waitUntilGone("Mon20", in: root)
+        XCTAssertFalse(navigation.hangarBuiltOnly)
+    }
+
+    /// Harbor has only an unbuilt machine: with the toggle on, choosing it leaves nothing to show.
+    func testResetFiltersTurnsBuiltOnlyOff() async throws {
+        try skipSyntheticClicksOnGitHub()
+        let store = try makeSeriesStore(built: [1])
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        navigation.hangarBuiltOnly = true
+        let root = host(store, navigation)
+        try await waitForText("Maple", exactly: true, in: root)
+        guard try await openSeriesList(store, in: root) else { return }
+        guard try await pressUntil("Harbor", showing: [store.l.noSearchResults], hiding: ["Maple", store.l.back],
+                                   in: root) else { return }
+
+        guard try await pressUntil(store.l.clearFilters, showing: ["Maple"], hiding: [store.l.noSearchResults],
+                                   in: root) else { return }
+        XCTAssertFalse(navigation.hangarBuiltOnly)
     }
 
     // MARK: Catch log
