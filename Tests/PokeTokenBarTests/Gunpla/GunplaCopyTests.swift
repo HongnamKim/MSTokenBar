@@ -54,6 +54,7 @@ final class GunplaCopyTests: XCTestCase {
                 ("dexEmptyTitle", l.dexEmptyTitle), ("dexEmptyHint", l.dexEmptyHint),
                 ("dexShinyLabel", l.dexShinyLabel), ("dexSearchPlaceholder", l.dexSearchPlaceholder),
                 ("dexOpenEntryHint", l.dexOpenEntryHint), ("filterShinyOnly", l.filterShinyOnly),
+                ("filterBuiltOnly", l.filterBuiltOnly),
                 ("noSearchResults", l.noSearchResults), ("sortDexNumberAsc", l.sortDexNumberAsc),
                 ("sortDexNumberDesc", l.sortDexNumberDesc), ("hangarTierComplete", l.hangarTierComplete),
                 // companion status
@@ -203,6 +204,11 @@ final class GunplaCopyTests: XCTestCase {
         XCTAssertEqual(L(.ko).dexSearchPlaceholder, "이름 또는 형식번호 검색…")
         XCTAssertEqual(L(.en).dexSearchPlaceholder, "Search name or model number…")
         XCTAssertEqual(L(.ja).dexSearchPlaceholder, "名前または型式番号で検索…")
+    }
+
+    func test_builtOnlyFilterLabel() {
+        XCTAssertEqual([L(.ko).filterBuiltOnly, L(.en).filterBuiltOnly, L(.ja).filterBuiltOnly],
+                       ["모은 기체만", "Built only", "作った機体のみ"])
     }
 
     func test_hangarMachineTotalPluralizesEnglish() {

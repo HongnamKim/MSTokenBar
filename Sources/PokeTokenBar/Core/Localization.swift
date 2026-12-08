@@ -1151,6 +1151,8 @@ struct L {
     var sortDateDesc: String { t("최근 잡은 순", "Most Recent", "最近捕獲", "Más recientes", "Plus récents", "Mais recentes", "Neueste zuerst", "Сначала новые") }
     var sortDateAsc: String { t("오래된 순", "Oldest First", "古い順", "Más antiguos", "Plus anciens", "Mais antigos", "Älteste zuerst", "Сначала старые") }
     var filterShinyOnly: String { t("전용기만", "Custom only", "専用機のみ") }
+    /// The hangar grid's toggle that hides the silhouettes of machines not built yet.
+    var filterBuiltOnly: String { t("모은 기체만", "Built only", "作った機体のみ") }
     var noSearchResults: String { t("검색 결과가 없어요", "No Mobile Suits found", "見つかりませんでした") }
     var clearFilters: String { t("필터 초기화", "Reset filters", "フィルターを解除", "Restablecer filtros", "Réinitialiser les filtres", "Redefinir filtros", "Filter zurücksetzen", "Сбросить фильтры") }
     func label(for option: CompanionStore.DexSortOption) -> String {

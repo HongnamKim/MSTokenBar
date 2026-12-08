@@ -47,6 +47,9 @@ final class PopoverNavigation {
             if showingCollectionLog { pickingDisplayPet = false; pickingPreorder = false }
         }
     }
+    /// The hangar grid's 「모은 기체만」 filter: silhouettes of machines not built yet are left out.
+    /// Kept across openings like the segment above; not saved.
+    var hangarBuiltOnly = false
     /// The usage recap takes over the popover like Settings does; closing the popover drops it.
     var showingRecap = false { didSet { if showingRecap { dexDetailCollectionID = nil } } }
     /// The Collection tab's open Pokédex detail page (`DexSpecies.collectionID`); nil = grid or log.
