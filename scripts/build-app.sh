@@ -17,18 +17,27 @@ if [[ "${PTB_NATIVE_ARCH_ONLY:-0}" == "1" ]]; then
     [[ "${PTB_REQUIRE_STABLE_SIGN:-0}" == "1" ]] && { echo "   ✗ 릴리스 빌드는 PTB_NATIVE_ARCH_ONLY 를 쓸 수 없다 (universal 필수)." >&2; exit 1; }
     ARCHS=("$(uname -m)")
 fi
+# 빌드 시스템은 native 로 고정한다. Swift 6.4 부터 기본값인 swiftbuild 는 --arch 와 무관하게
+# .build/out/Products/Release 한 곳에 써서 두 번째 아키텍처가 첫 번째를 덮어쓰고(lipo: same architectures),
+# LC_BUILD_VERSION 의 sdk 를 설치된 SDK 가 아니라 배포 타깃(14.0)으로 기록한다. 1.3.0 까지의 릴리스는
+# native 로 빌드돼 아키텍처별 경로와 실제 SDK 버전을 가졌다. native 는 deprecated 라 언젠가 사라진다 —
+# 그때는 이 줄에서 빌드가 실패한다. 플래그만 지우면 lipo 가 다시 실패하고, 한 번에 universal 로 빌드하도록
+# 바꾸더라도 release.sh 의 SDK 버전 검사가 남는다.
+BUILD_SYSTEM=(--build-system native)
 SLICES=()
 for arch in "${ARCHS[@]}"; do
     echo "==> swift build -c release --arch $arch"
-    swift build -c release --arch "$arch"
-    SLICES+=("$(swift build -c release --arch "$arch" --show-bin-path)/$SWIFT_PRODUCT")
+    swift build -c release --arch "$arch" "${BUILD_SYSTEM[@]}"
+    SLICES+=("$(swift build -c release --arch "$arch" "${BUILD_SYSTEM[@]}" --show-bin-path)/$SWIFT_PRODUCT")
 done
 
 echo "==> $APP 조립"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 lipo -create "${SLICES[@]}" -output "$APP/Contents/MacOS/$APP_NAME"
-lipo "$APP/Contents/MacOS/$APP_NAME" -verify_arch "${ARCHS[@]}"
+# 아키텍처를 하나씩 확인한다 — Xcode 27 의 lipo 는 -verify_arch 에 둘을 주면 universal 바이너리에도
+# "requires exactly one input file" 로 실패한다.
+for arch in "${ARCHS[@]}"; do lipo "$APP/Contents/MacOS/$APP_NAME" -verify_arch "$arch"; done
 echo "   archs: $(lipo -archs "$APP/Contents/MacOS/$APP_NAME")"
 # 심볼 strip — 릴리스 바이너리 1.84MB → 0.80MB(-57%). codesign 전에 수행(서명 무효화 방지).
 strip -rSTx "$APP/Contents/MacOS/$APP_NAME" 2>/dev/null || strip -rSx "$APP/Contents/MacOS/$APP_NAME"

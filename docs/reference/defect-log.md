@@ -758,6 +758,34 @@ read_when:
   names a `.build` path. The old `find` lines survive only in the dated plans under
   `docs/superpowers/plans/`.
   Rule: never search `.build` by file name. Ask SwiftPM for the path and fail if the file is not there.
+- **A release script names the build system it depends on and checks what came out of it.** On 2026-12-09
+  `release.sh 1.4.0` stopped at step 4 with `lipo: same architectures (x86_64) found in
+  '.build/out/Products/Release/PokeTokenBar' and '.build/out/Products/Release/PokeTokenBar'`. Nothing had been
+  pushed. Swift 6.4.2 (Xcode 27.2) defaults to the `swiftbuild` build system, which writes every `--arch` to
+  `.build/out/Products/Release`: the x86_64 build overwrote the arm64 one, and `--show-bin-path` returned the
+  same directory for both. Fixing it surfaced two more differences on the same toolchain:
+  (1) under `swiftbuild` every product records `sdk 14.0` in `LC_BUILD_VERSION`, the deployment target, where
+  1.3.0 (built with the `native` system) recorded the installed SDK, 26.2. macOS reads that field to decide
+  which SDK an app was linked against. (2) Xcode 27.2's `lipo <file> -verify_arch arm64 x86_64` exits 1 with
+  "-verify_arch requires exactly one input file" on a correct universal binary, although its man page still
+  documents several arch types; one arch per call works.
+  **Why nothing caught it:** `build-app.sh` runs only at release, on one machine. CI builds and tests but never
+  assembles the app. The class sweep of the stale-coverage entry above, made the same day, passed
+  `build-app.sh` because it "already uses `--show-bin-path`": asking SwiftPM for a path is not enough when two
+  builds share it. Nothing ever looked at the SDK field.
+  → `build-app.sh` builds with `--build-system native`, the system every release up to 1.3.0 used, and
+  verifies one architecture per `lipo` call. `release.sh` step 4 does the same and requires each slice's
+  recorded SDK to equal `xcrun --sdk macosx --show-sdk-version`. Checked on Xcode 27.2: the script's own build
+  loop yields `arm64-apple-macosx/release` and `x86_64-apple-macosx/release`, both `sdk 27.2`; a run of
+  `build-app.sh` without its install step assembles and signs a universal app whose signature verifies; and
+  `swift test --build-system native` passes (1972 run, 26 skipped, 0 failed) with the test bundle at
+  `sdk 27.2`, so the suite is green under the linkage the app ships with as well as under the default one.
+  Not checked on an older Xcode.
+  **Still open:** `native` is deprecated and will be removed; that will fail the build loudly at the
+  `--build-system` flag. Whoever adapts the script then must keep both properties, two real slices and the
+  installed SDK, and the SDK check in `release.sh` is what refuses a build that lost the second. The day-to-day
+  suite (`swift test`, `test-gate.sh`, CI) still builds with the default system, so it tests an `sdk 14.0`
+  bundle while the app ships at the installed SDK.
 - **배포 바이너리는 빌드 호스트 아키텍처를 따라가지 않게 명시적으로 universal 로 만든다.** v2.5.4 는
   `build-app.sh` 의 아키텍처 미지정 `swift build -c release` 가 Apple Silicon 호스트의 arm64 만 패키징해,
   README 가 지원한다고 적은 Intel Mac 에서 `bad CPU type in executable` 로 실행조차 안 됐다(#358).
