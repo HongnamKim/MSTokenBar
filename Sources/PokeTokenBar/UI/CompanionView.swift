@@ -714,6 +714,10 @@ struct CompanionHeader: View {
                             Badge(store.l.rarityLabel(r).uppercased(), tint: .rarity(r))
                         }
                     }
+                    if let series = store.currentSeriesName {
+                        Text(series).font(.caption2).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if store.hasActive {
                         HStack(spacing: 5) {
                             Text(store.stageText).font(.caption2).foregroundStyle(.secondary)
