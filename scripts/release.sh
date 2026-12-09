@@ -144,8 +144,19 @@ ditto -c -k --keepParent build/MSTokenBar.app build/MSTokenBar.zip
 BUILT=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" build/MSTokenBar.app/Contents/Info.plist)
 [[ "$BUILT" == "$VERSION" ]] || { echo "✗ 빌드 버전 불일치: $BUILT (수동 복구: git checkout scripts/build-app.sh)"; exit 1; }
 # v2.5.4 는 arm64 단일 바이너리로 나가 Intel 에서 "bad CPU type" 으로 실행 불가였다(#358).
-lipo build/MSTokenBar.app/Contents/MacOS/MSTokenBar -verify_arch arm64 x86_64 \
-  || { echo "✗ universal 바이너리 아님: $(lipo -archs build/MSTokenBar.app/Contents/MacOS/MSTokenBar) (arm64 + x86_64 필요)"; exit 1; }
+# 아키텍처는 하나씩 확인한다: Xcode 27 의 lipo 는 -verify_arch 에 둘을 주면 universal 바이너리에도 실패한다.
+# SDK 버전도 본다: 1.4.0 준비 중 Swift 6.4 의 기본 빌드 시스템(swiftbuild)이 LC_BUILD_VERSION 의 sdk 를
+# 배포 타깃(14.0)으로 기록했다(1.3.0 까지는 설치된 SDK 버전). macOS 는 이 값으로 앱이 어느 SDK 에 링크됐는지
+# 판단하므로, 설치된 SDK 로 링크된 바이너리만 내보낸다.
+BIN=build/MSTokenBar.app/Contents/MacOS/MSTokenBar
+SDK_VERSION=$(xcrun --sdk macosx --show-sdk-version)
+for arch in arm64 x86_64; do
+  lipo "$BIN" -verify_arch "$arch" \
+    || { echo "✗ universal 바이너리 아님: $(lipo -archs "$BIN") (arm64 + x86_64 필요)"; exit 1; }
+  BUILT_SDK=$(vtool -arch "$arch" -show-build "$BIN" | awk '$1 == "sdk" { print $2 }')
+  [[ "$BUILT_SDK" == "$SDK_VERSION" ]] \
+    || { echo "✗ $arch 슬라이스가 설치된 SDK $SDK_VERSION 가 아니라 '$BUILT_SDK' 로 기록됨"; exit 1; }
+done
 
 echo "▶ 5/7 커밋 + push (빌드 성공 후)"
 git add scripts/build-app.sh

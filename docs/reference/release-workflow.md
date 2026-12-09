@@ -42,6 +42,16 @@ read_when:
   변경 불가 릴리스(immutable releases)가 켜져 있어 공개된 릴리스의 태그는 옮기거나 지울 수 없다 —
   `v1.0.0` 은 원본 커밋 `b33229e` 에 남고, 1.0.0 릴리스 커밋은 `77dd599` 다.
 
+- **빌드 시스템·SDK 버전 = 하드 게이트.** `build-app.sh` 는 `--build-system native` 로 빌드한다. Swift 6.4 의
+  기본값 swiftbuild 는 아키텍처별 결과물을 한 경로에 덮어써 `lipo` 가 실패하고, 바이너리의 SDK 버전을 배포
+  타깃(14.0)으로 기록한다. `release.sh` 4단계는 아키텍처를 하나씩 확인하고(Xcode 27 의 `lipo` 는 `-verify_arch` 에
+  둘을 주면 실패한다) 각 슬라이스의 SDK 버전이 설치된 SDK 와 같은지 본다. native 는 deprecated 다 — 도구체인에서
+  사라져 빌드가 실패하면 플래그만 지우지 말고 `defect-log.md` §빌드·도구체인의 해당 항목을 먼저 읽는다.
+- **`✗ 유효 codesigning identity 없음` 인데 인증서는 키체인에 있을 때.** 신뢰 설정만 빠진 상태다
+  (`security find-identity -p codesigning` 에 `CSSMERR_TP_NOT_TRUSTED`). `./scripts/create-signing-cert.sh` 가
+  인증서를 다시 만들지 않고 신뢰만 복원한다 — 지문이 그대로라 사용자 재프롬프트가 없다. 2026-12-09
+  macOS 27.2 에서 한 번 겪었고 원인은 확인하지 못했다.
+
 ## 2. 실행
 
 먼저 `RELEASE.md`의 릴리스 노트·기여자 절차에 따라 준비한다.
