@@ -47,14 +47,30 @@ LOGIC_CORE=(
   "Sources/PokeTokenBar/Core/AgentActivity.swift"
 )
 
+RUN_START=$(mktemp)
+trap 'rm -f "$RUN_START"' EXIT
+
 echo "▶ swift test (--enable-code-coverage)"
 swift test --enable-code-coverage
 
-PROF=$(find .build -name 'default.profdata' | head -1)
-# dSYM 안에도 같은 이름의 DWARF 바이너리가 있어 head -1 이 그걸 집으면 llvm-cov 가 실패한다 → 제외.
-BIN=$(find .build -name 'PokeTokenBarPackageTests' -type f ! -path '*.dSYM/*' | head -1)
-if [[ -z "$PROF" || -z "$BIN" ]]; then
-  echo "✗ 커버리지 산출물(profdata/binary)을 찾지 못했습니다." >&2
+# 이번 실행의 산출물만 읽는다. 위치는 SwiftPM 에 묻는다 — `.build` 를 find 로 뒤지면 이전 도구체인이
+# 다른 레이아웃에 남긴 파일이 먼저 잡혀(Swift 6.4: .build/out/Products/Debug · PokeTokenBarTests,
+# 그 이전: .build/<triple>/debug · PokeTokenBarPackageTests) 옛 실행의 커버리지로 임계값을 판정한다.
+# 못 찾으면 다른 파일로 폴백하지 않고 실패한다.
+PROF="$(dirname "$(swift test --show-codecov-path)")/default.profdata"
+if [[ ! -f "$PROF" || ! "$PROF" -nt "$RUN_START" ]]; then
+  echo "✗ 이번 실행이 쓴 커버리지 프로파일이 없습니다: $PROF" >&2
+  exit 1
+fi
+BIN_DIR=$(swift build --show-bin-path)
+BUNDLES=("$BIN_DIR"/*.xctest)
+if [[ ${#BUNDLES[@]} -ne 1 || ! -d "${BUNDLES[0]}" ]]; then
+  echo "✗ 테스트 번들이 정확히 하나여야 합니다: ${BUNDLES[*]}" >&2
+  exit 1
+fi
+BIN="${BUNDLES[0]}/Contents/MacOS/$(basename "${BUNDLES[0]}" .xctest)"
+if [[ ! -f "$BIN" ]]; then
+  echo "✗ 테스트 바이너리가 없습니다: $BIN" >&2
   exit 1
 fi
 
