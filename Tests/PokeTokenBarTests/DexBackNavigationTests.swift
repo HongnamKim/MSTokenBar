@@ -39,8 +39,9 @@ final class DexBackNavigationTests: XCTestCase {
 
     private func hg(_ machineID: Int) -> Int { GunplaID.encode(machineID: machineID, grade: .hg) }
 
-    /// 20 machines = 2 grid pages: machines 1…16, then 17…20.
-    private func makeStore() throws -> CompanionStore {
+    /// 20 machines = 2 grid pages: machines 1…16, then 17…20. `built` are the ones in the save; the rest
+    /// of the catalog shows as silhouettes.
+    private func makeStore(built: [Int] = Array(1...20)) throws -> CompanionStore {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("dex-back-\(UUID()).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }
         // A word avoids the ambiguous digit in Mon1, which Vision reads as Mont/Monl. It is also what
@@ -49,7 +50,7 @@ final class DexBackNavigationTests: XCTestCase {
         let names = Dictionary(uniqueKeysWithValues: (1...20).map { ($0, $0 == 1 ? "Oldest" : "Mon\($0)") })
         var state = CompanionState()
         state.language = .en
-        state.dex = (1...20).map { id in
+        state.dex = built.map { id in
             DexEntry(id: "entry-\(id)", baseID: hg(id), finalID: hg(id), chainOrder: [hg(id)], rarity: .common,
                      caughtAt: Date(timeIntervalSince1970: 1_700_000_000 + Double(id)),
                      names: [hg(id): ["en": names[id]!]])
@@ -107,7 +108,9 @@ final class DexBackNavigationTests: XCTestCase {
     /// Reads the screen at a fixed 2x. The window's own scale is 1x on the display-less CI runner, where
     /// Vision misread the 11pt chip labels ("Harbor" as "Barbor" or "(arbor", "Willow" missed) and the
     /// test re-clicked a chip that had already toggled. Boxes are normalized, so clicks are unaffected.
-    private func words(in host: NSView) throws -> [Word] {
+    private func words(in host: NSView) throws -> [Word] { try words(on: render(host)) }
+
+    private func render(_ host: NSView) throws -> NSBitmapImageRep {
         host.layoutSubtreeIfNeeded()
         let scale = 2.0
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
@@ -116,6 +119,10 @@ final class DexBackNavigationTests: XCTestCase {
             isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap
+    }
+
+    private func words(on bitmap: NSBitmapImageRep) throws -> [Word] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
@@ -280,13 +287,14 @@ final class DexBackNavigationTests: XCTestCase {
                       "synthetic clicks are not delivered reliably on the GitHub macOS runner")
     }
 
-    /// Maple is in Meadow and Willow in Harbor; Vacant is a series without machines.
-    private func makeSeriesStore() throws -> CompanionStore {
+    /// Maple is in Meadow and Willow in Harbor; Vacant is a series without machines. `built` are the
+    /// machines in the save.
+    private func makeSeriesStore(built: [Int] = [1, 2]) throws -> CompanionStore {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("dex-series-\(UUID()).json")
         addTeardownBlock { try? FileManager.default.removeItem(at: file) }
         var state = CompanionState()
         state.language = .en
-        state.dex = [1, 2].map { id in
+        state.dex = built.map { id in
             DexEntry(baseID: hg(id), finalID: hg(id), chainOrder: [hg(id)], rarity: .common, caughtAt: Date())
         }
         try JSONEncoder().encode(state).write(to: file)
@@ -315,6 +323,66 @@ final class DexBackNavigationTests: XCTestCase {
             let frame = button.convert(button.bounds, to: root)
             return !(button is NSPopUpButton) && frame.minY <= y && y <= frame.maxY
         }
+    }
+
+    /// The filter toolbar's row as drawn. Its buttons are icons, so Vision has no text to find, and what
+    /// backs a SwiftUI control in AppKit is the SDK's choice (on the macOS 15 runner the search field was
+    /// not the first `NSTextField`). The 「모은 기체만」 toggle is drawn differently on and off, so it is
+    /// read from these pixels instead: where they change with the flag, there is a toggle.
+    private struct ToolbarRow {
+        let rows: Range<Int>        // pixel rows of the 2x render, top-down
+        let size: (width: Int, height: Int)   // the whole render, in pixels
+        let pixels: [UInt8]         // RGBA
+
+        /// The pixel columns where two captures of the same rows differ; nil when they match. A handful of
+        /// stray pixels is not a control.
+        func changedColumns(from other: ToolbarRow) -> ClosedRange<Int>? {
+            var columns: [Int] = []
+            for i in stride(from: 0, to: min(pixels.count, other.pixels.count), by: 4)
+            where (0..<3).contains(where: { abs(Int(pixels[i + $0]) - Int(other.pixels[i + $0])) > 24 }) {
+                columns.append((i / 4) % size.width)
+            }
+            guard columns.count > 40, let low = columns.min(), let high = columns.max() else { return nil }
+            return low...high
+        }
+
+        /// The middle of `columns` on this row, as a point `press` takes.
+        func word(at columns: ClosedRange<Int>) -> Word {
+            let x = CGFloat(columns.lowerBound + columns.upperBound) / 2 / CGFloat(size.width)
+            let y = 1 - CGFloat(rows.lowerBound + rows.upperBound) / 2 / CGFloat(size.height)   // y-up
+            return Word(candidates: [], box: CGRect(x: x, y: y, width: 0, height: 0), readings: [])
+        }
+    }
+
+    /// `rows` nil = find the row by the search placeholder; pass an earlier capture's rows to read the same
+    /// rows of the same screen again.
+    private func toolbarRow(in root: NSView, rows: Range<Int>? = nil) throws -> ToolbarRow {
+        let bitmap = try render(root)
+        let rows = try rows ?? {
+            let placeholder = try XCTUnwrap(try words(on: bitmap).first { $0.reads("Search name", exactly: false) },
+                                            "no search placeholder")
+            // The buttons are taller than the text: 12px (6pt) more each way covers them.
+            let top = Int((1 - placeholder.box.maxY) * CGFloat(bitmap.pixelsHigh)) - 12
+            let bottom = Int((1 - placeholder.box.minY) * CGFloat(bitmap.pixelsHigh)) + 12
+            return max(0, top)..<min(bitmap.pixelsHigh, bottom)
+        }()
+        let data = try XCTUnwrap(bitmap.bitmapData)
+        var pixels: [UInt8] = []
+        for row in rows {
+            pixels.append(contentsOf: UnsafeBufferPointer(start: data + row * bitmap.bytesPerRow,
+                                                          count: bitmap.pixelsWide * 4))
+        }
+        return ToolbarRow(rows: rows, size: (bitmap.pixelsWide, bitmap.pixelsHigh), pixels: pixels)
+    }
+
+    /// Polls until the toolbar row differs from `before`: SwiftUI renders a state change a turn or two later.
+    private func waitForToolbarChange(from before: ToolbarRow, in root: NSView) async throws -> ClosedRange<Int>? {
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            if let columns = try toolbarRow(in: root, rows: before.rows).changedColumns(from: before) { return columns }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < deadline
+        return nil
     }
 
     func testSeriesListRowFiltersTheGridAndAllClearsIt() async throws {
@@ -469,6 +537,134 @@ final class DexBackNavigationTests: XCTestCase {
         navigation.showingCollectionLog = false
 
         try await waitForText("Oldest", in: root)
+    }
+
+    // MARK: Hangar grid — 「모은 기체만」
+
+    /// Built 1 and 20 of 20: silhouettes 2…16 fill page 1, so machine 20 is on page 2.
+    func testBuiltOnlyGathersBuiltMachinesAndStartsOnTheFirstPage() async throws {
+        let store = try makeStore(built: [1, 20])
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        let root = host(store, navigation)
+        try await waitForText("Oldest", in: root)
+        XCTAssertFalse(try isRendered("Mon20", in: root))
+        try saveSeriesRender(root, phase: "built-only-off")
+
+        // Page 2, the way Back from machine 20's detail page lands there.
+        navigation.dexDetailCollectionID = try XCTUnwrap(store.dexSpecies.first { $0.id == hg(20) }).collectionID
+        try await press(store.l.back, in: root)
+        try await waitForText("Mon20", in: root)
+
+        navigation.hangarBuiltOnly = true
+        try await waitForText("Oldest", in: root)
+        XCTAssertTrue(try isRendered("Mon20", in: root), "both built machines share the only page")
+        try saveSeriesRender(root, phase: "built-only-on")
+
+        navigation.hangarBuiltOnly = false
+        try await waitUntilGone("Mon20", in: root)   // page 1 again, like any other filter change
+        XCTAssertTrue(try isRendered("Oldest", in: root))
+    }
+
+    /// The pick names every machine, so unbuilt ones read. Any of several names will do: the CI runner
+    /// misreads single names (Mon16 as Mon18).
+    func testPreorderPickListsTheWholeCatalogWhileBuiltOnlyIsOn() async throws {
+        let store = try makeStore(built: [1, 20])
+        let navigation = PopoverNavigation()
+        navigation.hangarBuiltOnly = true
+        navigation.openPreorderPick()
+        let root = host(store, navigation)
+        let unbuilt = (10...15).map { "Mon\($0)" }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var seen: [Word] = []
+        repeat {
+            seen = try words(in: root)
+            if seen.contains(where: { word in unbuilt.contains { word.reads($0, exactly: false) } }) { return }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < deadline
+        XCTFail("no unbuilt machine is listed. Seen: \(seen.map(\.candidates))")
+    }
+
+    /// The toggle is drawn differently on and off, so a screen's toolbar row differs between the flag's two
+    /// values exactly when the toggle is on that screen. Each capture enters its screen from the grid and
+    /// waits for the screen's own text, so it never reads a frame from before the flag changed.
+    func testBuiltOnlyToggleShowsOnlyOnTheHangarGrid() async throws {
+        let store = try makeStore()
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        let root = host(store, navigation)
+        try await waitForText("Oldest", in: root)
+
+        let screens: [(marker: String, enter: () -> Void, leave: () -> Void)] = [
+            ("total", { navigation.showingCollectionLog = true }, { navigation.showingCollectionLog = false }),
+            ("Pick a Mobile Suit", { navigation.openPreorderPick() }, { navigation.pickingPreorder = false }),
+            ("Pick a suit to float", { navigation.openRepresentativeDex() }, { navigation.pickingDisplayPet = false }),
+        ]
+        func capture(rows: [Range<Int>?]) async throws -> [ToolbarRow] {
+            var captured: [ToolbarRow] = []
+            for (screen, rows) in zip(screens, rows) {
+                screen.enter()
+                try await waitForText(screen.marker, in: root)
+                captured.append(try toolbarRow(in: root, rows: rows))
+                screen.leave()
+                try await waitUntilGone(screen.marker, in: root)
+            }
+            return captured
+        }
+
+        let grid = try toolbarRow(in: root)
+        let off = try await capture(rows: screens.map { _ in nil })
+        navigation.hangarBuiltOnly = true
+        let onGrid = try await waitForToolbarChange(from: grid, in: root)
+        XCTAssertNotNil(onGrid, "hangar grid: the toggle is drawn")
+        let on = try await capture(rows: off.map(\.rows))
+
+        XCTAssertNil(on[0].changedColumns(from: off[0]), "build log: no toggle")
+        XCTAssertNil(on[1].changedColumns(from: off[1]), "pre-order pick: no toggle")
+        XCTAssertNotNil(on[2].changedColumns(from: off[2]), "second-pet pick: the toggle is drawn")
+    }
+
+    func testPressingBuiltOnlyTogglesTheFilter() async throws {
+        try skipSyntheticClicksOnGitHub()
+        let store = try makeStore(built: [1, 20])
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        let root = host(store, navigation)
+        try await waitForText("Oldest", in: root)
+
+        // Where the toolbar row changes when the flag flips is where the toggle is.
+        let row = try toolbarRow(in: root)
+        navigation.hangarBuiltOnly = true
+        let columns = try await waitForToolbarChange(from: row, in: root)
+        let toggle = row.word(at: try XCTUnwrap(columns, "no toggle"))
+        navigation.hangarBuiltOnly = false
+        try await waitUntilGone("Mon20", in: root)
+
+        try press(toggle, in: root)
+        try await waitForText("Mon20", in: root)
+        XCTAssertTrue(navigation.hangarBuiltOnly)
+
+        try press(toggle, in: root)
+        try await waitUntilGone("Mon20", in: root)
+        XCTAssertFalse(navigation.hangarBuiltOnly)
+    }
+
+    /// Harbor has only an unbuilt machine: with the toggle on, choosing it leaves nothing to show.
+    func testResetFiltersTurnsBuiltOnlyOff() async throws {
+        try skipSyntheticClicksOnGitHub()
+        let store = try makeSeriesStore(built: [1])
+        let navigation = PopoverNavigation()
+        navigation.tab = .collection
+        navigation.hangarBuiltOnly = true
+        let root = host(store, navigation)
+        try await waitForText("Maple", exactly: true, in: root)
+        guard try await openSeriesList(store, in: root) else { return }
+        guard try await pressUntil("Harbor", showing: [store.l.noSearchResults], hiding: ["Maple", store.l.back],
+                                   in: root) else { return }
+
+        guard try await pressUntil(store.l.clearFilters, showing: ["Maple"], hiding: [store.l.noSearchResults],
+                                   in: root) else { return }
+        XCTAssertFalse(navigation.hangarBuiltOnly)
     }
 
     // MARK: Catch log

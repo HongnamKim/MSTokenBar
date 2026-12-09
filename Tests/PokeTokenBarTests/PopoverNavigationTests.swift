@@ -23,6 +23,15 @@ final class PopoverNavigationTests: XCTestCase {
         XCTAssertTrue(nav.showingCollectionLog, "일반 재진입은 사용자가 보던 컬렉션 세그먼트를 유지")
     }
 
+    /// 「모은 기체만」 lasts as long as the segment: reopening the popover keeps it.
+    func testHangarBuiltOnlySurvivesReopening() {
+        let nav = PopoverNavigation()
+        XCTAssertFalse(nav.hangarBuiltOnly, "silhouettes show by default")
+        nav.hangarBuiltOnly = true
+        nav.reset()
+        XCTAssertTrue(nav.hangarBuiltOnly)
+    }
+
     func testOpenRepresentativeDexLeavesSettingsForCollection() {
         let nav = PopoverNavigation()
         nav.showSettings = true
