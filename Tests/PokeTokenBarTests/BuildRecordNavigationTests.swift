@@ -32,8 +32,8 @@ final class BuildRecordNavigationTests: XCTestCase {
 
         let requested = try await selectedTitle(initialInstanceID: "fixture-0")
         let defaulted = try await selectedTitle(initialInstanceID: nil)
-        XCTAssertEqual(requested?.hasPrefix("#2"), true, "requested: \(requested ?? "nil")")
-        XCTAssertEqual(defaulted?.hasPrefix("#1"), true, "default: \(defaulted ?? "nil")")
+        XCTAssertEqual(requested?.contains("2020"), true, "requested: \(requested ?? "nil")")
+        XCTAssertEqual(defaulted?.contains("2023"), true, "default: \(defaulted ?? "nil")")
     }
 
     func testTheCollectionViewHandsTheRequestedBuildToTheDetailPage() async throws {
@@ -52,39 +52,42 @@ final class BuildRecordNavigationTests: XCTestCase {
 
         let requested = try await selectedTitle { $0.openDexDetail(collectionID: page, instanceID: "fixture-0") }
         let defaulted = try await selectedTitle { $0.dexDetailCollectionID = page }
-        XCTAssertEqual(requested?.hasPrefix("#2"), true, "requested: \(requested ?? "nil")")
-        XCTAssertEqual(defaulted?.hasPrefix("#1"), true, "default: \(defaulted ?? "nil")")
+        XCTAssertEqual(requested?.contains("2020"), true, "requested: \(requested ?? "nil")")
+        XCTAssertEqual(defaulted?.contains("2023"), true, "default: \(defaulted ?? "nil")")
     }
 
-    /// Two builds of the same machine and grade: `fixture-0` is the older, `fixture-1` the newer.
+    /// Two builds of the same machine and grade: `fixture-0` is the older (2020), `fixture-1` the newer
+    /// (2023). The year tells them apart on screen: Vision reads four digits reliably, a lone one not.
     private func makeStore(in dir: URL) throws -> CompanionStore {
         let file = dir.appendingPathComponent("state.json")
         var state = CompanionState()
         state.language = .en
         state.dex = (0..<2).map { i in
             DexEntry(id: "fixture-\(i)", baseID: sd, finalID: hg, chainOrder: [sd, hg], rarity: .common,
-                caughtAt: Date(timeIntervalSince1970: 1700000000 + Double(i)),
+                caughtAt: Date(timeIntervalSince1970: i == 0 ? 1600000000 : 1700000000),
                 names: [sd: ["en": "SD Gundam"], hg: ["en": "HG Gundam"]])
         }
         try JSONEncoder().encode(state).write(to: file)
         return CompanionStore(provider: MachineCatalog.allBundled, fileURL: file)
     }
 
-    /// Mounts `view` off screen and reads the title of the detail page's build menu, its only pop-up button.
+    /// Mounts `view` off screen and reads the title the detail page's build menu shows
+    /// (`#2 · Normal · 9/13/2020`), the page's only text that names an appearance.
     private func selectedBuild<V: View>(in view: V) async throws -> String? {
-        let host = NSHostingView(rootView: view.frame(width: PopoverMetrics.contentWidth, height: 520))
+        let host = NSHostingView(rootView: view.frame(width: PopoverMetrics.contentWidth, height: 520)
+            .background(Color.white).environment(\.colorScheme, .light))
         host.frame = NSRect(x: 0, y: 0, width: PopoverMetrics.contentWidth, height: 520)
-        let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let window = FixedScaleWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
+        window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
         window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
         window.orderFront(nil)
         try await Task.sleep(for: .milliseconds(100))
-        host.layoutSubtreeIfNeeded()
-        func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
-        let menus = descendants(host).compactMap { $0 as? NSPopUpButton }
-        XCTAssertEqual(menus.count, 1)
-        return menus.first?.titleOfSelectedItem
+        let lines = try renderedLines(in: host)
+        let titles = lines.filter { $0.contains("Normal") }
+        XCTAssertEqual(titles.count, 1, "rendered: \(lines)")
+        return titles.first
     }
 }
