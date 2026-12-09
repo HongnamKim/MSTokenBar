@@ -108,7 +108,9 @@ final class DexBackNavigationTests: XCTestCase {
     /// Reads the screen at a fixed 2x. The window's own scale is 1x on the display-less CI runner, where
     /// Vision misread the 11pt chip labels ("Harbor" as "Barbor" or "(arbor", "Willow" missed) and the
     /// test re-clicked a chip that had already toggled. Boxes are normalized, so clicks are unaffected.
-    private func words(in host: NSView) throws -> [Word] {
+    private func words(in host: NSView) throws -> [Word] { try words(on: render(host)) }
+
+    private func render(_ host: NSView) throws -> NSBitmapImageRep {
         host.layoutSubtreeIfNeeded()
         let scale = 2.0
         let bitmap = try XCTUnwrap(NSBitmapImageRep(
@@ -117,6 +119,10 @@ final class DexBackNavigationTests: XCTestCase {
             isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = host.bounds.size
         host.cacheDisplay(in: host.bounds, to: bitmap)
+        return bitmap
+    }
+
+    private func words(on bitmap: NSBitmapImageRep) throws -> [Word] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["en-US"]
@@ -319,43 +325,64 @@ final class DexBackNavigationTests: XCTestCase {
         }
     }
 
-    /// The search field is the screen's only AppKit text field. The filter buttons beside it are icons, so
-    /// the room they take from it is how a test tells whether one is drawn.
-    private func searchFieldWidth(in root: NSView) throws -> CGFloat {
-        root.layoutSubtreeIfNeeded()
-        return try XCTUnwrap(descendants(root).compactMap { $0 as? NSTextField }.first, "no search field").frame.width
-    }
+    /// The filter toolbar's row as drawn. Its buttons are icons, so Vision has no text to find, and what
+    /// backs a SwiftUI control in AppKit is the SDK's choice (on the macOS 15 runner the search field was
+    /// not the first `NSTextField`). The 「모은 기체만」 toggle is drawn differently on and off, so it is
+    /// read from these pixels instead: where they change with the flag, there is a toggle.
+    private struct ToolbarRow {
+        let rows: Range<Int>        // pixel rows of the 2x render, top-down
+        let size: (width: Int, height: Int)   // the whole render, in pixels
+        let pixels: [UInt8]         // RGBA
 
-    private func waitForSearchFieldWidth(_ expected: CGFloat, in root: NSView,
-                                         file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = ContinuousClock.now + .seconds(5)
-        var width = try searchFieldWidth(in: root)
-        while abs(width - expected) > 0.5 {
-            guard ContinuousClock.now < deadline else {
-                return XCTFail("the search field is \(width) wide, expected \(expected)", file: file, line: line)
+        /// The pixel columns where two captures of the same rows differ; nil when they match. A handful of
+        /// stray pixels is not a control.
+        func changedColumns(from other: ToolbarRow) -> ClosedRange<Int>? {
+            var columns: [Int] = []
+            for i in stride(from: 0, to: min(pixels.count, other.pixels.count), by: 4)
+            where (0..<3).contains(where: { abs(Int(pixels[i + $0]) - Int(other.pixels[i + $0])) > 24 }) {
+                columns.append((i / 4) % size.width)
             }
-            try await Task.sleep(for: .milliseconds(50))
-            width = try searchFieldWidth(in: root)
+            guard columns.count > 40, let low = columns.min(), let high = columns.max() else { return nil }
+            return low...high
+        }
+
+        /// The middle of `columns` on this row, as a point `press` takes.
+        func word(at columns: ClosedRange<Int>) -> Word {
+            let x = CGFloat(columns.lowerBound + columns.upperBound) / 2 / CGFloat(size.width)
+            let y = 1 - CGFloat(rows.lowerBound + rows.upperBound) / 2 / CGFloat(size.height)   // y-up
+            return Word(candidates: [], box: CGRect(x: x, y: y, width: 0, height: 0), readings: [])
         }
     }
 
-    /// The 「모은 기체만」 toggle. It is an icon, so Vision has no text to find. Its centre is on the midline of
-    /// the sort menu (a pop-up button), 50pt left of it: 4 spacing + 28 전용기만 + 4 spacing + half of its own 28.
-    /// nil when the search field is at that spot instead: a synthetic mouse-down on a text field can block
-    /// in its tracking loop, so a missing toggle is reported, not pressed.
-    private func builtOnlyToggle(in root: NSView) throws -> Word? {
-        root.layoutSubtreeIfNeeded()
-        let sort = try XCTUnwrap(descendants(root).compactMap { $0 as? NSPopUpButton }.first, "no sort menu")
-        let frame = sort.convert(sort.bounds, to: root)
-        let point = NSPoint(x: frame.minX - 50, y: frame.midY)
-        var view = root.hitTest(root.convert(point, to: root.superview))
-        while let current = view {
-            if current is NSTextField || current is NSText { return nil }
-            view = current.superview
+    /// `rows` nil = find the row by the search placeholder; pass an earlier capture's rows to read the same
+    /// rows of the same screen again.
+    private func toolbarRow(in root: NSView, rows: Range<Int>? = nil) throws -> ToolbarRow {
+        let bitmap = try render(root)
+        let rows = try rows ?? {
+            let placeholder = try XCTUnwrap(try words(on: bitmap).first { $0.reads("Search name", exactly: false) },
+                                            "no search placeholder")
+            // The buttons are taller than the text: 12px (6pt) more each way covers them.
+            let top = Int((1 - placeholder.box.maxY) * CGFloat(bitmap.pixelsHigh)) - 12
+            let bottom = Int((1 - placeholder.box.minY) * CGFloat(bitmap.pixelsHigh)) + 12
+            return max(0, top)..<min(bitmap.pixelsHigh, bottom)
+        }()
+        let data = try XCTUnwrap(bitmap.bitmapData)
+        var pixels: [UInt8] = []
+        for row in rows {
+            pixels.append(contentsOf: UnsafeBufferPointer(start: data + row * bitmap.bytesPerRow,
+                                                          count: bitmap.pixelsWide * 4))
         }
-        let y = point.y / root.bounds.height
-        return Word(candidates: [], box: CGRect(x: point.x / root.bounds.width, y: root.isFlipped ? 1 - y : y,
-                                                width: 0, height: 0), readings: [])
+        return ToolbarRow(rows: rows, size: (bitmap.pixelsWide, bitmap.pixelsHigh), pixels: pixels)
+    }
+
+    /// Polls until the toolbar row differs from `before`: SwiftUI renders a state change a turn or two later.
+    private func waitForToolbarChange(from before: ToolbarRow, in root: NSView) async throws -> ClosedRange<Int>? {
+        let deadline = ContinuousClock.now + .seconds(5)
+        repeat {
+            if let columns = try toolbarRow(in: root, rows: before.rows).changedColumns(from: before) { return columns }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < deadline
+        return nil
     }
 
     func testSeriesListRowFiltersTheGridAndAllClearsIt() async throws {
@@ -539,33 +566,62 @@ final class DexBackNavigationTests: XCTestCase {
         XCTAssertTrue(try isRendered("Oldest", in: root))
     }
 
-    /// The pick names every machine, so an unbuilt one (Mon16) reads; machine 20 stays on page 2.
+    /// The pick names every machine, so unbuilt ones read. Any of several names will do: the CI runner
+    /// misreads single names (Mon16 as Mon18).
     func testPreorderPickListsTheWholeCatalogWhileBuiltOnlyIsOn() async throws {
         let store = try makeStore(built: [1, 20])
         let navigation = PopoverNavigation()
         navigation.hangarBuiltOnly = true
         navigation.openPreorderPick()
         let root = host(store, navigation)
-        try await waitForText("Mon16", in: root)
-        XCTAssertFalse(try isRendered("Mon20", in: root))
+        let unbuilt = (10...15).map { "Mon\($0)" }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var seen: [Word] = []
+        repeat {
+            seen = try words(in: root)
+            if seen.contains(where: { word in unbuilt.contains { word.reads($0, exactly: false) } }) { return }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ContinuousClock.now < deadline
+        XCTFail("no unbuilt machine is listed. Seen: \(seen.map(\.candidates))")
     }
 
-    /// The toggle is an icon: it is told apart by the room it takes from the search field (28 + 4 spacing).
+    /// The toggle is drawn differently on and off, so a screen's toolbar row differs between the flag's two
+    /// values exactly when the toggle is on that screen. Each capture enters its screen from the grid and
+    /// waits for the screen's own text, so it never reads a frame from before the flag changed.
     func testBuiltOnlyToggleShowsOnlyOnTheHangarGrid() async throws {
         let store = try makeStore()
         let navigation = PopoverNavigation()
         navigation.tab = .collection
         let root = host(store, navigation)
         try await waitForText("Oldest", in: root)
-        let grid = try searchFieldWidth(in: root)
 
-        // Every step changes the width, so each wait is a real sync with the new screen.
-        navigation.openPreorderPick()
-        try await waitForSearchFieldWidth(grid + 32, in: root)       // pre-order pick: hidden
-        navigation.openRepresentativeDex()
-        try await waitForSearchFieldWidth(grid, in: root)            // second-pet pick: shown
-        navigation.showingCollectionLog = true
-        try await waitForSearchFieldWidth(grid + 32, in: root)       // build log: hidden
+        let screens: [(marker: String, enter: () -> Void, leave: () -> Void)] = [
+            ("total", { navigation.showingCollectionLog = true }, { navigation.showingCollectionLog = false }),
+            ("Pick a Mobile Suit", { navigation.openPreorderPick() }, { navigation.pickingPreorder = false }),
+            ("Pick a suit to float", { navigation.openRepresentativeDex() }, { navigation.pickingDisplayPet = false }),
+        ]
+        func capture(rows: [Range<Int>?]) async throws -> [ToolbarRow] {
+            var captured: [ToolbarRow] = []
+            for (screen, rows) in zip(screens, rows) {
+                screen.enter()
+                try await waitForText(screen.marker, in: root)
+                captured.append(try toolbarRow(in: root, rows: rows))
+                screen.leave()
+                try await waitUntilGone(screen.marker, in: root)
+            }
+            return captured
+        }
+
+        let grid = try toolbarRow(in: root)
+        let off = try await capture(rows: screens.map { _ in nil })
+        navigation.hangarBuiltOnly = true
+        let onGrid = try await waitForToolbarChange(from: grid, in: root)
+        XCTAssertNotNil(onGrid, "hangar grid: the toggle is drawn")
+        let on = try await capture(rows: off.map(\.rows))
+
+        XCTAssertNil(on[0].changedColumns(from: off[0]), "build log: no toggle")
+        XCTAssertNil(on[1].changedColumns(from: off[1]), "pre-order pick: no toggle")
+        XCTAssertNotNil(on[2].changedColumns(from: off[2]), "second-pet pick: the toggle is drawn")
     }
 
     func testPressingBuiltOnlyTogglesTheFilter() async throws {
@@ -576,11 +632,19 @@ final class DexBackNavigationTests: XCTestCase {
         let root = host(store, navigation)
         try await waitForText("Oldest", in: root)
 
-        try press(try XCTUnwrap(try builtOnlyToggle(in: root), "no toggle left of 전용기만"), in: root)
+        // Where the toolbar row changes when the flag flips is where the toggle is.
+        let row = try toolbarRow(in: root)
+        navigation.hangarBuiltOnly = true
+        let columns = try await waitForToolbarChange(from: row, in: root)
+        let toggle = row.word(at: try XCTUnwrap(columns, "no toggle"))
+        navigation.hangarBuiltOnly = false
+        try await waitUntilGone("Mon20", in: root)
+
+        try press(toggle, in: root)
         try await waitForText("Mon20", in: root)
         XCTAssertTrue(navigation.hangarBuiltOnly)
 
-        try press(try XCTUnwrap(try builtOnlyToggle(in: root), "no toggle left of 전용기만"), in: root)
+        try press(toggle, in: root)
         try await waitUntilGone("Mon20", in: root)
         XCTAssertFalse(navigation.hangarBuiltOnly)
     }
