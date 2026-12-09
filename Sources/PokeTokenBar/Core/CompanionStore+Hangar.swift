@@ -106,6 +106,11 @@ extension CompanionStore {
         catalog.series.first { $0.id == seriesID }.flatMap { state.language.resolveName($0.names) } ?? seriesID
     }
 
+    /// Series of the kit being built, for Home; nil while it is still a box.
+    var currentSeriesName: String? {
+        currentSpeciesID.flatMap { catalog.machine(speciesID: $0) }.map { seriesName($0.series) }
+    }
+
     /// Tooltip / notification label for a badge, with its series name resolved.
     func dexBadgeLabel(_ badge: DexBadge) -> String {
         l.dexBadgeLabel(badge, seriesName: badge.seriesID.map(seriesName) ?? "")

@@ -10,7 +10,7 @@ A macOS menu-bar app that turns the AI coding tokens you already spend (Claude C
 
 ## How it works
 
-- **Unbox**: spend AI coding tokens and your Kit Box opens. A mobile suit comes out.
+- **Unbox**: spend AI coding tokens and your Kit Box opens. A mobile suit comes out, and Home shows the series it comes from under its name.
 - **Grade up**: keep spending and the suit climbs through the kit grades actually released for it: SD → MGSD → HG → RG → MG → Ver.Ka → MGEX → PG. Grades that were never released are skipped, and when a kit grade is added to the catalog later, a completed suit comes back to build it.
 - **Complete**: at its final grade the suit is complete. It is saved to your Hangar and a new Kit Box arrives. A completed suit does not come out again until you have completed every suit.
 - **Customs**: commander and ace customs, such as Char's Zaku II, are rare variants of their base suit. Paint tools from the shop (Masking Tape → Panel Line Pen → Paint Set → Airbrush) raise the chance for good.
@@ -18,6 +18,10 @@ A macOS menu-bar app that turns the AI coding tokens you already spend (Claude C
 - **Build record**: every build keeps a record of when its box was opened, when each grade was reached and how many tokens each tool contributed. The suit's detail page shows it as one bar per grade, split by source.
 - **Items**: a Sanding Sponge gives instant progress, and Uncommon or Rare Boxes guarantee a rarity tier.
 - **Pre-orders and Series Boxes**: pre-order one suit you have not completed, and every box that opens has a 25% chance to bring it, with the 4th box bringing it at the latest. A Series Box only opens suits from the series you pick.
+
+| Home |
+| --- |
+| ![Home with the suit's series under its name](assets/screenshot-gunpla-home.png) |
 
 | Hangar | Built only | Series list |
 | --- | --- | --- |
