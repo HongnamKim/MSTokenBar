@@ -28,7 +28,7 @@ final class IndividualPickerRenderingTests: XCTestCase {
                 .background(Color.white).environment(\.colorScheme, .light)
             let host = NSHostingView(rootView: view)
             host.frame = NSRect(x: 0, y: 0, width: PopoverMetrics.contentWidth, height: 520)
-            let window = NSWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
+            let window = FixedScaleWindow(contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             defer { window.close() }
             window.appearance = NSAppearance(named: .aqua)
@@ -36,11 +36,14 @@ final class IndividualPickerRenderingTests: XCTestCase {
             window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
             window.orderFront(nil)
             try await Task.sleep(for: .milliseconds(100))
-            host.layoutSubtreeIfNeeded()
-            func descendants(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(descendants) }
-            let menus = descendants(host).compactMap { $0 as? NSPopUpButton }
-            XCTAssertEqual(menus.count, count == 1 ? 0 : 1)
-            if count == 2 { XCTAssertEqual(menus.first?.numberOfItems, 2) }
+            // The picker draws its label and the selected build's title, the page's only text that names
+            // an appearance. The name is read from the same render, so a blank page cannot pass as "no picker".
+            let lines = try renderedLines(in: host)
+            XCTAssertTrue(lines.contains { $0.contains("HG Gundam") }, "\(count) build(s): \(lines)")
+            for word in [store.l.pokemonIndividual, store.l.dexNormalLabel] {
+                XCTAssertEqual(lines.filter { $0.contains(word) }.count, count == 1 ? 0 : 1,
+                               "\(word), \(count) build(s): \(lines)")
+            }
             if let output = ProcessInfo.processInfo.environment["PTB_PICKER_RENDER_DIR"] {
                 // Capture only the selector/profile area; no sprite or user save data is included.
                 let captureBounds = NSRect(x: 0, y: 140, width: PopoverMetrics.contentWidth, height: 370)

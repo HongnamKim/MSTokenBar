@@ -8,6 +8,7 @@ read_when:
   - 스프라이트·이미지를 고정 크기 프레임에 그릴 때(비율 왜곡 부류)
   - 세이브 이전/병합·외부 파일 입력 경로를 만들 때
   - 릴리스 스크립트의 태그·게시 경로를 손볼 때
+  - 마운트한 화면에서 SwiftUI 컨트롤을 찾는 테스트를 쓰거나, `test-gate.sh` 의 커버리지 산출물 경로를 손볼 때
 ---
 
 # 결함 대응 축적 규칙
@@ -734,6 +735,29 @@ read_when:
   `default.profdata` 를 구형 Xcode의 `xcrun llvm-cov` 로 읽으면 `unsupported instrumentation profile format
   version` 으로 테스트 성공 뒤 게이트만 실패한다. `test-gate.sh` 는 현재 `swift` 실경로 옆의 `llvm-cov` 를
   우선하고, sibling이 없는 Apple toolchain에서만 `xcrun --find llvm-cov` 로 폴백한다.
+- **The gate must judge the coverage of the run it just made; ask SwiftPM where that is.**
+  `test-gate.sh` found its inputs with `find .build -name default.profdata | head -1` and
+  `find .build -name PokeTokenBarPackageTests … | head -1`. Swift 6.4.2 (Xcode 27.2) builds into
+  `.build/out/Products/Debug` and names the test bundle `PokeTokenBarTests`; earlier toolchains used
+  `.build/<triple>/debug` and `PokeTokenBarPackageTests`. On 2026-12-09 a checkout that both had
+  built held both: the 2026-11-28 profile and binary under `arm64-apple-macosx/debug` came first in `find`, so
+  the threshold would have been judged on that old run. The two old files matched each other, so
+  `llvm-cov` would have printed a clean, plausible percentage.
+  **Why nothing caught it:** the script's only guard was "nothing found". CI starts from an empty
+  `.build`, where two layouts never coexist, and a fresh checkout on the new toolchain fails
+  outright because no file has the old binary name. It was noticed only because three tests were red
+  for another reason (the AppKit-backing entry under 표시·UI) and the gate never reached the lookup.
+  → The gate takes the profile from `swift test --show-codecov-path` and the one `.xctest` bundle
+  from `swift build --show-bin-path`, requires the profile to be newer than the start of the run,
+  and exits non-zero naming the path otherwise; it never falls back to another file. Checked by
+  injection: skipping the coverage run, a second bundle in the bin directory, and an empty bin
+  directory each exit 1 with a message. Not yet run on the `<triple>/debug` layout of the
+  `macos-15` CI runner: only Xcode 27.2 was installed on the machine that made the change.
+  **Class sweep:** `release.sh` only calls the gate; `build-app.sh` already uses `--show-bin-path`;
+  `perf-codex-large-rollout.sh` passes `--scratch-path` and reads no artifact; no test or source
+  names a `.build` path. The old `find` lines survive only in the dated plans under
+  `docs/superpowers/plans/`.
+  Rule: never search `.build` by file name. Ask SwiftPM for the path and fail if the file is not there.
 - **배포 바이너리는 빌드 호스트 아키텍처를 따라가지 않게 명시적으로 universal 로 만든다.** v2.5.4 는
   `build-app.sh` 의 아키텍처 미지정 `swift build -c release` 가 Apple Silicon 호스트의 arm64 만 패키징해,
   README 가 지원한다고 적은 Intel Mac 에서 `bad CPU type in executable` 로 실행조차 안 됐다(#358).
@@ -943,6 +967,37 @@ read_when:
   plain SwiftUI buttons with the same synthetic events and keep the skip, because none of them has run on
   the GitHub runner yet. Open: let them run there once; if the clicks arrive now that no horizontal
   `ScrollView` is involved, remove the skip.
+
+- **A test must not find a SwiftUI control by the AppKit class behind it.** On 2026-12-09 the gate
+  was red on untouched `main` (5d4f3b2) under macOS 27.2 / Xcode 27.2 / Swift 6.4.2: two
+  `BuildRecordNavigationTests` and `IndividualPickerRenderingTests` counted the `NSPopUpButton`
+  descendants of the mounted detail page to find its build picker and found none (10 failures).
+  The app was not broken. Built with this SDK, `Picker(.menu)` is drawn by SwiftUI and has no
+  `NSPopUpButton`; the page still shows the picker, a click opens its menu with both builds, and
+  choosing one changes the selection. `Menu(.borderlessButton)` is still an `NSPopUpButton` on the
+  same SDK, so the backing changes control by control. `Slider` had already lost its `NSSlider`
+  (`SessionKeySettingsRenderingTests` carries a branch for it) without this becoming a rule.
+  **What the red run hid:** the two-build assertions failed loudly, but the one-build assertion
+  (`count == 0`) kept passing for the wrong reason. On this SDK the count is 0 whatever the page
+  shows, so a picker shown for a single build would have passed.
+  The tests now read the rendered page with Vision (`renderedLines(in:)`, in a `FixedScaleWindow`).
+  The build title is the page's only line that names an appearance (`#2 · Normal · 9/13/2020`), and
+  the two fixture builds are told apart by the year of their dates, not by `#1`/`#2`: a lone digit is
+  where Vision has misread on CI before. The picker's label and title must be there for two builds
+  and gone for one, and the machine name is read from the same render, so a blank page cannot pass
+  as "no picker". Checked by injection: ignoring `initialInstanceID`, dropping it in `CollectionView`,
+  showing the picker for one build, and hiding it for two each fail. `numberOfItems == 2` is no
+  longer asserted, since a closed menu does not draw its items; the 2020 and 2023 titles read by
+  `BuildRecordNavigationTests` show that both builds are listed. Not yet run on the `macos-15` CI
+  runner (older SDK): only Xcode 27.2 was installed on the machine that made the change.
+  **Class sweep:** the other tests that cast hosting-view descendants to an AppKit class
+  (`NSSegmentedControl`, `NSSecureTextField`, `NSScrollView`, `NSProgressIndicator`, `NSButton`) unwrap
+  the result or fail with a diagnostic, so a changed backing fails loudly, and all of them pass on
+  this SDK. `DexBackNavigationTests` asserts that the series clear button (`NSButton`) is nil, then
+  unwraps the same lookup later in the same test. `StopWordingRenderTests` scrolls an `NSScrollView`
+  only to save PNGs. App sources never walk a hosting view's subviews.
+  Rule: identify a control by what it draws. Cast to an AppKit class only to drive a control, unwrap
+  the cast, and never assert that a class is absent.
 
 - **Floating-pet features share one click route and one bubble reservation.** Agent activity (#457)
   and pet interactions (#466) both changed the controller, hosting callbacks and sprite composition.
